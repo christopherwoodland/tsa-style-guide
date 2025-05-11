@@ -48,8 +48,7 @@ namespace TsaStyleGuide.Services
             Response<AgentThread> createThreadResponse = await _client.CreateThreadAsync();
             AgentThread thread = createThreadResponse.Value;
             _logger.LogInformation("Created new thread with ID: {ThreadId}", thread.Id);
-            //userMessage = $"Clear up the following text: {userMessage}";
-
+            
             switch (textReturnType)
             {
                 case TextReturnType.RTF:

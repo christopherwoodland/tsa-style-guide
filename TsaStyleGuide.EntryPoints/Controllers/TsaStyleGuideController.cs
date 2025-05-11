@@ -12,11 +12,14 @@ namespace TsaStyleGuide.EntryPoints.Controllers
 
         private readonly ILogger<TsaStyleGuideController> _logger;
         private readonly TsaAgentService _agentService;
+        private readonly TsaAgentServiceSK _agentServiceSK;
 
-        public TsaStyleGuideController(ILogger<TsaStyleGuideController> logger, TsaAgentService agentService)
+        public TsaStyleGuideController(ILogger<TsaStyleGuideController> logger, 
+            TsaAgentService agentService, TsaAgentServiceSK agentServiceSK)
         {
             _logger = logger;
             _agentService = agentService;
+            _agentServiceSK = agentServiceSK;
         }
 
         [HttpPost(Name = "RunAgentConversation")]

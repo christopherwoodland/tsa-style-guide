@@ -17,4 +17,8 @@
     <ProjectReference Include="..\TsaStyleGuide.Services\TsaStyleGuide.Services.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Folder Include="Config\agent\" />
+  </ItemGroup>
+
 </Project>
