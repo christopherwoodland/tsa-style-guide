@@ -19,7 +19,7 @@ public class TsaAgentStartup
 {
     public TsaAgentStartup(IConfiguration configuration)
     {
-        this.Configuration = (IConfigurationRoot)configuration;
+        Configuration = (IConfigurationRoot)configuration;
     }
 
     public IConfigurationRoot Configuration { get; set; }
