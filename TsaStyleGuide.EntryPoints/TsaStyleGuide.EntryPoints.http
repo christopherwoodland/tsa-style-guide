@@ -1,0 +1,6 @@
+@TsaStyleGuide.EntryPoints_HostAddress = http://localhost:5020
+
+GET {{TsaStyleGuide.EntryPoints_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
