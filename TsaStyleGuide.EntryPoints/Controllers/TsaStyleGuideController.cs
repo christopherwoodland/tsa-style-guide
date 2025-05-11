@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Mvc;
 using TsaStyleGuide.Services;
 using static TsaStyleGuide.Models.TypesAndConstants;
@@ -20,6 +21,9 @@ namespace TsaStyleGuide.EntryPoints.Controllers
 
         [HttpPost(Name = "RunAgentConversation")]
         [Consumes("text/plain")]
+        [RequestSizeLimit(100 * 1024 * 1024)] // 100MB limit
+        [RequestFormLimits(MultipartBodyLengthLimit = 100 * 1024 * 1024)]
+        [RequestTimeout(60 * 3)] // 3 minutes in seconds
         public async Task<IActionResult> Post()
         {
             // Read the raw text from the request body
