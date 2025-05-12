@@ -21,4 +21,10 @@
     <Folder Include="Config\agent\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="Config\agent\instructions.yaml">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
 </Project>
