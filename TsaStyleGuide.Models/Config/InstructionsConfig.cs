@@ -34,9 +34,9 @@ namespace TsaStyleGuide.Models.Config
 
     public class InstructionsConfig
     {
-        public string Objective { get; set; }
-        public List<InstructionItem> Instructions { get; set; }
-        public List<Step> Steps { get; set; }
+        public required string Objective { get; set; }
+        public required List<InstructionItem> Instructions { get; set; }
+        public required List<Step> Steps { get; set; }
 
         // Helper method to format instructions as text
         public string GetFormattedInstructions()

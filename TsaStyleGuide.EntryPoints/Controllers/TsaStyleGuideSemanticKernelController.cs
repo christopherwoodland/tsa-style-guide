@@ -5,17 +5,67 @@ using static TsaStyleGuide.Models.TypesAndConstants;
 namespace TsaStyleGuide.EntryPoints.Controllers
 {
     [ApiController]
-    [Route("[controller]")]
-    public class TsaStyleGuideSKController : ControllerBase
+    [Route("api/agent/sk")]
+    public class TsaStyleGuideSemanticKernelController : ControllerBase
     {
 
         private readonly ILogger<TsaStyleGuideController> _logger;
-        private readonly TsaAgentServiceSK _agentService;
+        private readonly TsaAgentServiceSemanticKernel _agentService;
 
-        public TsaStyleGuideSKController(ILogger<TsaStyleGuideController> logger, TsaAgentServiceSK agentService)
+        public TsaStyleGuideSemanticKernelController(ILogger<TsaStyleGuideController> logger, TsaAgentServiceSemanticKernel agentService)
         {
             _logger = logger;
             _agentService = agentService;
+        }
+
+        [HttpPost("stream", Name = "StreamAgentConversation")]
+        public async Task StreamResponse()
+        {
+            // Read the request
+            using var reader = new StreamReader(Request.Body);
+            string message = await reader.ReadToEndAsync();
+
+            // Set up streaming response
+            Response.Headers.Append("Content-Type", "text/event-stream");
+            Response.Headers.Append("Cache-Control", "no-cache");
+            Response.Headers.Append("Connection", "keep-alive");
+
+            // Get return type
+            if (!Request.Headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader) ||
+                !Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
+            {
+                textReturnType = TextReturnType.TEXT;
+            }
+
+            // Get optional generation parameters
+            float temperature = 0.3f;  // Default
+            float topP = 0.2f;         // Default
+            int? maxTokens = null;     // Default (no limit)
+
+            if (Request.Headers.TryGetValue("Temperature", out var tempHeader) &&
+                float.TryParse(tempHeader, out var tempValue))
+            {
+                temperature = Math.Clamp(tempValue, 0.0f, 1.0f);
+            }
+
+            if (Request.Headers.TryGetValue("TopP", out var topPHeader) &&
+                float.TryParse(topPHeader, out var topPValue))
+            {
+                topP = Math.Clamp(topPValue, 0.0f, 1.0f);
+            }
+
+            if (Request.Headers.TryGetValue("MaxTokens", out var maxTokensHeader) &&
+                int.TryParse(maxTokensHeader, out var maxTokensValue))
+            {
+                maxTokens = maxTokensValue;
+            }
+
+            // Get streaming responses with custom parameters
+            await foreach (var chunk in _agentService.StreamAgentConversation(message, textReturnType))
+            {
+                await Response.WriteAsync($"{chunk}");
+                await Response.Body.FlushAsync();
+            }
         }
 
         [HttpPost(Name = "RunAgentConversationSK")]
@@ -35,7 +85,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
             }
 
             // Retrieve the TextReturnType from the header
-            if (!Request.Headers.TryGetValue("TextReturnType", out var textReturnTypeHeader))
+            if (!Request.Headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader))
             {
                 return BadRequest("TextReturnType header is missing");
             }
@@ -43,7 +93,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
             // Parse the TextReturnType from the header
             if (!Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
             {
-                return BadRequest("Invalid TextReturnType value in the header");
+                return BadRequest("Invalid Text-Return-Type value in the header");
             }
 
             _logger.LogInformation("Processing agent conversation with message: {MessagePreview}",

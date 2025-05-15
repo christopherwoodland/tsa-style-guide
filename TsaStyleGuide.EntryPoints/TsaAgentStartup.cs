@@ -11,6 +11,7 @@ using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.Agents;
 using TsaStyleGuide.Models.Config;
 using TsaStyleGuide.Services;
+using static TsaStyleGuide.Models.TypesAndConstants;
 
 
 namespace TsaStyleGuide.EntryPoints;
@@ -30,7 +31,7 @@ public class TsaAgentStartup
         services.Configure<AgentConfig>(Configuration.GetSection("AgentConfig"));
         services.Configure<AzureOpenAISettings>(Configuration.GetSection("AzureOpenAISettings"));
         services.AddOpenTelemetry().UseAzureMonitor();
-        
+
         // Register Semantic Kernel
         services.AddSingleton(serviceProvider =>
         {
@@ -43,8 +44,7 @@ public class TsaAgentStartup
             builder.AddAzureOpenAIChatCompletion(
                 aoaiConfig.DeploymentName,
                 aoaiConfig.Endpoint,
-                new AzureCliCredential());
-
+                aoaiConfig.ApiKey);
             return builder.Build();
         });
 
@@ -53,6 +53,8 @@ public class TsaAgentStartup
         {
             var kernel = serviceProvider.GetRequiredService<Kernel>();
             var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<TsaAgentStartup>();
+            var aoaiConfig = serviceProvider.GetRequiredService<IOptions<AzureOpenAISettings>>().Value;
+
             // Get the path to instructions.yaml
             string instructionsPath = Path.Combine(AppContext.BaseDirectory, "Config", "agent", "instructions.yaml");
 
@@ -71,11 +73,26 @@ public class TsaAgentStartup
             }
 
             logger.LogInformation("Creating ChatCompletionAgent at startup");
+            var executionSettings = new PromptExecutionSettings
+            {
+                ExtensionData = new Dictionary<string, object>
+                {
+                    ["Temperature"] = aoaiConfig.Temperature,
+                    ["TopP"] = aoaiConfig.TopP
+                }
+            };
 
+            // Add max tokens if specified
+            if (aoaiConfig.MaxTokens.HasValue)
+            {
+                executionSettings.ExtensionData["MaxTokens"] = aoaiConfig.MaxTokens.Value;
+            }
+           
             return new ChatCompletionAgent
             {
                 Name = "TsaStyleGuideAgent",
                 Instructions = agentInstructions,
+                Arguments = new KernelArguments(executionSettings),
                 Kernel = kernel
             };
         });
@@ -105,7 +122,7 @@ public class TsaAgentStartup
         });
 
         services.AddScoped<TsaAgentService>();
-        services.AddScoped<TsaAgentServiceSK>();
+        services.AddScoped<TsaAgentServiceSemanticKernel>();
     }
 
     public virtual void RegisterWebComponents(IServiceCollection services)
@@ -136,5 +153,39 @@ public class TsaAgentStartup
     public void RegisterWorkerComponents(IServiceCollection services)
     {
         throw new NotImplementedException();
+    }
+
+    // Add this method to Program.cs
+    public async Task PrimeAgentAsync(IServiceProvider services)
+    {
+        try
+        {
+            // Create a scope to resolve scoped services
+            using var scope = services.CreateScope();
+
+            // Get both agent services to prime them
+            var semanticKernelAgent = scope.ServiceProvider.GetRequiredService<TsaAgentServiceSemanticKernel>();
+            //var regularAgent = scope.ServiceProvider.GetRequiredService<TsaAgentService>();
+
+            // Simple warming prompt
+            var warmupPrompt = "This is a warmup message to prime the agent. Please initialize.";
+
+            // Prime both agents
+            var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+            logger.LogInformation("Priming Semantic Kernel agent...");
+
+            await semanticKernelAgent.RunAgentConversation(warmupPrompt, TextReturnType.TEXT);
+            logger.LogInformation("Semantic Kernel agent primed successfully");
+
+            //await regularAgent.RunAgentConversation(warmupPrompt, TextReturnType.TEXT);
+            logger.LogInformation("Regular agent primed successfully");
+        }
+        catch (Exception ex)
+        {
+            // Log the exception but don't prevent the app from starting
+            var loggerFactory = services.GetRequiredService<ILoggerFactory>();
+            var logger = loggerFactory.CreateLogger("AgentPriming");
+            logger.LogError(ex, "Error priming agents. The application will continue, but the first request may be slower.");
+        }
     }
 }

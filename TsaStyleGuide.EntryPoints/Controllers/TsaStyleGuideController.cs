@@ -6,20 +6,18 @@ using static TsaStyleGuide.Models.TypesAndConstants;
 namespace TsaStyleGuide.EntryPoints.Controllers
 {
     [ApiController]
-    [Route("[controller]")]
+    [Route("api/agent/aif")]
     public class TsaStyleGuideController : ControllerBase
     {
 
         private readonly ILogger<TsaStyleGuideController> _logger;
         private readonly TsaAgentService _agentService;
-        private readonly TsaAgentServiceSK _agentServiceSK;
-
+      
         public TsaStyleGuideController(ILogger<TsaStyleGuideController> logger, 
-            TsaAgentService agentService, TsaAgentServiceSK agentServiceSK)
+            TsaAgentService agentService, TsaAgentServiceSemanticKernel agentServiceSK)
         {
             _logger = logger;
             _agentService = agentService;
-            _agentServiceSK = agentServiceSK;
         }
 
         [HttpPost(Name = "RunAgentConversation")]
@@ -39,7 +37,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
             }
 
             // Retrieve the TextReturnType from the header
-            if (!Request.Headers.TryGetValue("TextReturnType", out var textReturnTypeHeader))
+            if (!Request.Headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader))
             {
                 return BadRequest("TextReturnType header is missing");
             }
@@ -47,7 +45,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
             // Parse the TextReturnType from the header
             if (!Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
             {
-                return BadRequest("Invalid TextReturnType value in the header");
+                return BadRequest("Invalid Text-Return-Type value in the header");
             }
 
             _logger.LogInformation("Processing agent conversation with message: {MessagePreview}",

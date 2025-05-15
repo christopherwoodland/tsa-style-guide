@@ -40,5 +40,9 @@ startup.DoWebStartup(app);
 // Configure route endpoints
 app.MapControllers();
 
+// Prime the agent by running a simple conversation during startup
+await startup.PrimeAgentAsync(app.Services);
+
 // Run the application
 app.Run();
+
