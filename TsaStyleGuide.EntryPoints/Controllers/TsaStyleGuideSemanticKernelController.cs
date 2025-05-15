@@ -8,7 +8,6 @@ namespace TsaStyleGuide.EntryPoints.Controllers
     [Route("api/agent/sk")]
     public class TsaStyleGuideSemanticKernelController : ControllerBase
     {
-
         private readonly ILogger<TsaStyleGuideController> _logger;
         private readonly TsaAgentServiceSemanticKernel _agentService;
 
@@ -19,52 +18,58 @@ namespace TsaStyleGuide.EntryPoints.Controllers
         }
 
         [HttpPost("stream", Name = "StreamAgentConversation")]
-        public async Task StreamResponse()
+        public async Task StreamResponse(CancellationToken cancellationToken)
         {
-            // Read the request
-            using var reader = new StreamReader(Request.Body);
-            string message = await reader.ReadToEndAsync();
+            // Read the request efficiently with minimal allocations
+            string message;
+            if (Request.ContentLength < 8192) // Small requests
+            {
+                using var reader = new StreamReader(Request.Body, leaveOpen: true);
+                message = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else // Large requests - use pipeline for efficiency
+            {
+                using var ms = new MemoryStream();
+                await Request.Body.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+                ms.Position = 0;
+                using var reader = new StreamReader(ms);
+                message = await reader.ReadToEndAsync().ConfigureAwait(false);
+            }
 
             // Set up streaming response
             Response.Headers.Append("Content-Type", "text/event-stream");
             Response.Headers.Append("Cache-Control", "no-cache");
             Response.Headers.Append("Connection", "keep-alive");
+            Response.StatusCode = 200;
 
-            // Get return type
-            if (!Request.Headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader) ||
-                !Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
+            // Get return type from header
+            TextReturnType textReturnType = GetTextReturnTypeFromHeaders(Request.Headers);
+
+            try
             {
-                textReturnType = TextReturnType.TEXT;
+                // Stream responses with custom parameters, using cancellation token
+                await foreach (var chunk in _agentService.StreamAgentConversation(message, textReturnType, cancellationToken).ConfigureAwait(false))
+                {
+                    // Check cancellation between chunks
+                    cancellationToken.ThrowIfCancellationRequested();
+                    
+                    await Response.WriteAsync(chunk, cancellationToken).ConfigureAwait(false);
+                    await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
-
-            // Get optional generation parameters
-            float temperature = 0.3f;  // Default
-            float topP = 0.2f;         // Default
-            int? maxTokens = null;     // Default (no limit)
-
-            if (Request.Headers.TryGetValue("Temperature", out var tempHeader) &&
-                float.TryParse(tempHeader, out var tempValue))
+            catch (OperationCanceledException)
             {
-                temperature = Math.Clamp(tempValue, 0.0f, 1.0f);
+                _logger.LogInformation("Stream request was cancelled by client");
+                // Don't throw - this is expected when client disconnects
             }
-
-            if (Request.Headers.TryGetValue("TopP", out var topPHeader) &&
-                float.TryParse(topPHeader, out var topPValue))
+            catch (Exception ex)
             {
-                topP = Math.Clamp(topPValue, 0.0f, 1.0f);
-            }
-
-            if (Request.Headers.TryGetValue("MaxTokens", out var maxTokensHeader) &&
-                int.TryParse(maxTokensHeader, out var maxTokensValue))
-            {
-                maxTokens = maxTokensValue;
-            }
-
-            // Get streaming responses with custom parameters
-            await foreach (var chunk in _agentService.StreamAgentConversation(message, textReturnType))
-            {
-                await Response.WriteAsync($"{chunk}");
-                await Response.Body.FlushAsync();
+                _logger.LogError(ex, "Error streaming response");
+                if (!Response.HasStarted)
+                {
+                    Response.StatusCode = 500;
+                    await Response.WriteAsync($"Error: {ex.Message}", cancellationToken).ConfigureAwait(false);
+                }
             }
         }
 
@@ -73,57 +78,54 @@ namespace TsaStyleGuide.EntryPoints.Controllers
         [RequestSizeLimit(100 * 1024 * 1024)] // 100MB limit
         [RequestFormLimits(MultipartBodyLengthLimit = 100 * 1024 * 1024)]
         [RequestTimeout(60 * 3)] // 3 minutes in seconds
-        public async Task<IActionResult> Post()
+        public async Task<IActionResult> Post(CancellationToken cancellationToken)
         {
-            // Read the raw text from the request body
-            using var reader = new StreamReader(Request.Body);
-            string message = await reader.ReadToEndAsync();
+            // Read the request body efficiently
+            string message;
+            using (var reader = new StreamReader(Request.Body))
+            {
+                message = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            }
 
             if (string.IsNullOrEmpty(message))
             {
                 return BadRequest("Message cannot be empty");
             }
 
-            // Retrieve the TextReturnType from the header
-            if (!Request.Headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader))
-            {
-                return BadRequest("TextReturnType header is missing");
-            }
+            // Get return type from header
+            TextReturnType textReturnType = GetTextReturnTypeFromHeaders(Request.Headers);
 
-            // Parse the TextReturnType from the header
-            if (!Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
-            {
-                return BadRequest("Invalid Text-Return-Type value in the header");
-            }
-
-            _logger.LogInformation("Processing agent conversation with message: {MessagePreview}",
-                message.Length > 20 ? message.Substring(0, 20) + "..." : message);
-
+            _logger.LogInformation("Processing agent conversation with message length: {MessageLength} characters",
+                message.Length);
 
             try
             {
-                string response = await _agentService.RunAgentConversation(message, textReturnType);
+                string response = await _agentService.RunAgentConversation(message, textReturnType).ConfigureAwait(false);
+                
                 // Set appropriate content type based on the requested return type
-                switch (textReturnType)
+                return textReturnType switch
                 {
-                    case TextReturnType.RTF:
-                        // For RTF responses
-                        return Content(response, "application/rtf");
-
-                    case TextReturnType.HTML:
-                        // For HTML responses
-                        return Content(response, "text/html");
-
-                    case TextReturnType.TEXT:
-                    default:
-                        return Content(response, "text/plain");
-                }
+                    TextReturnType.RTF => Content(response, "application/rtf"),
+                    TextReturnType.HTML => Content(response, "text/html"),
+                    _ => Content(response, "text/plain")
+                };
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error running agent conversation");
                 return StatusCode(500, "An error occurred while processing the request");
             }
+        }
+        
+        private static TextReturnType GetTextReturnTypeFromHeaders(IHeaderDictionary headers)
+        {
+            if (!headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader) ||
+                !Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
+            {
+                textReturnType = TextReturnType.TEXT;
+            }
+            
+            return textReturnType;
         }
     }
 }

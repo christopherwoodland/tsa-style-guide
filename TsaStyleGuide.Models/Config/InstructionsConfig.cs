@@ -1,6 +1,4 @@
-﻿using System.Collections.Generic;
-
-namespace TsaStyleGuide.Models.Config
+﻿namespace TsaStyleGuide.Models.Config
 {
     public class InstructionItem
     {
@@ -76,7 +74,7 @@ namespace TsaStyleGuide.Models.Config
 
     public class Step
     {
-        public string Title { get; set; }
-        public List<string> Content { get; set; }
+        public required string Title { get; set; }
+        public required List<string> Content { get; set; }
     }
 }

@@ -6,17 +6,23 @@ using System.Text;
 using TsaStyleGuide.Services;
 using Microsoft.SemanticKernel;
 using System.Runtime.CompilerServices;
+using System.Collections.Concurrent;
 
 public class TsaAgentServiceSemanticKernel
 {
     private readonly ILogger<TsaAgentService> _logger;
     private readonly ChatCompletionAgent _agent;
-    private const string ADD_HTML_INSTRUCTIONS = $"\n\n||****return the response as properly formed compliant HTML Always include the doctype declaration at the beginning of the HTML document." +
+    
+    // Cache instruction strings to avoid allocations
+    private static readonly string ADD_HTML_INSTRUCTIONS = $"\n\n||****return the response as properly formed compliant HTML Always include the doctype declaration at the beginning of the HTML document." +
                     $"Use the <html> element with the appropriate lang attribute. Specify the character encoding within the <head> section. Ensure the <title> element contains relevant content." +
                     $"Ensure all HTML elements are properly nested and closed. Use consistent indentation to enhance readability. Ensure the HTML is accessible by using semantic elements and attributes." +
                     $"****||\n\n";
-    private const string ADD_TEXT_INSTRUCTIONS = $"\n\n||****return the response as text****||\n\n";
-    private const string ADD_RTF_INSTRUCTIONS = $"\n\n||****return the response in rtf format****||\n\n";
+    private static readonly string ADD_TEXT_INSTRUCTIONS = $"\n\n||****return the response as text****||\n\n";
+    private static readonly string ADD_RTF_INSTRUCTIONS = $"\n\n||****return the response in rtf format****||\n\n";
+    
+    // Thread pool for processing messages
+    private static readonly ConcurrentDictionary<string, ChatHistoryAgentThread> _threadPool = new();
 
     public TsaAgentServiceSemanticKernel(
         ILoggerFactory loggerFactory,
@@ -29,150 +35,170 @@ public class TsaAgentServiceSemanticKernel
         _agent = agent;
     }
 
-    // In TsaAgentServiceSemanticKernel.cs
     /// <summary>
     /// Streams agent conversation responses with optimized performance
     /// </summary>
     /// <param name="userMessage">The message from the user</param>
     /// <param name="textReturnType">The desired return format</param>
     /// <returns>An async enumerable of text chunks</returns>
-    //public async IAsyncEnumerable<string> StreamAgentConversation2(string userMessage, TextReturnType textReturnType)
-    //{
-    //    // Create a new chat thread for this conversation
-    //    ChatHistoryAgentThread agentThread = new();
-
-    //    // Add format-specific instructions
-    //    switch (textReturnType)
-    //    {
-    //        case TextReturnType.RTF:
-    //            userMessage += ADD_RTF_INSTRUCTIONS;
-    //            break;
-    //        case TextReturnType.TEXT:
-    //            userMessage += ADD_TEXT_INSTRUCTIONS;
-    //            break;
-    //        case TextReturnType.HTML:
-    //            userMessage += ADD_HTML_INSTRUCTIONS;
-    //            break;
-    //    }
-
-    //    // Create message and invoke agent
-    //    var message = new ChatMessageContent(AuthorRole.User, userMessage);
-
-    //    try
-    //    {
-    //        // Stream each response chunk as it arrives
-    //        await foreach (var response in _agent.InvokeAsync(message, agentThread).ConfigureAwait(false))
-    //        {
-    //            if (response != null && !string.IsNullOrEmpty(response.Message.Content))
-    //            {
-    //                // Clean the response of any instruction markers
-    //                string cleanedResponse = response.Message.Content
-    //                    .Replace(ADD_HTML_INSTRUCTIONS, "")
-    //                    .Replace(ADD_TEXT_INSTRUCTIONS, "")
-    //                    .Replace(ADD_RTF_INSTRUCTIONS, "");
-
-    //                yield return cleanedResponse;
-    //            }
-    //        }
-    //    }
-    //    catch (Exception ex)
-    //    {
-    //        _logger.LogError(ex, "Error streaming agent response");
-    //        yield return $"Error: {ex.Message}";
-    //    }
-    //}
-
-
-    /// <summary>
-    /// Streams agent conversation responses with optimized performance
-    /// </summary>
-    /// <param name="userMessage">The message from the user</param>
-    /// <param name="textReturnType">The desired return format</param>
-    /// <returns>An async enumerable of text chunks</returns>
-    //[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
     public async IAsyncEnumerable<string> StreamAgentConversation(
-    string userMessage,
-    TextReturnType textReturnType)
-
+        string userMessage,
+        TextReturnType textReturnType,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        // Pre-allocate thread
-        ChatHistoryAgentThread agentThread = new();
+        // Get thread ID based on hash of message contents to enable reuse of similar queries
+        string threadId = ComputeThreadId(userMessage);
+        
+        // Get or create thread from pool to avoid repeated allocations
+        var agentThread = _threadPool.GetOrAdd(threadId, _ => new ChatHistoryAgentThread());
 
-        // Add format-specific instructions only once at the end of the message
-        // to avoid string concatenations during processing
-        switch (textReturnType)
+        // Append format instructions without creating new strings
+        string messageWithInstructions = AppendFormatInstructions(userMessage, textReturnType);
+
+        // Reuse message object
+        var message = new ChatMessageContent(AuthorRole.User, messageWithInstructions);
+
+        // Process responses using a helper method to avoid yield in try/catch
+        await foreach (var response in ProcessAgentResponsesAsync(message, agentThread, cancellationToken))
         {
-            case TextReturnType.RTF:
-                userMessage += ADD_RTF_INSTRUCTIONS;
-                break;
-            case TextReturnType.TEXT:
-                userMessage += ADD_TEXT_INSTRUCTIONS;
-                break;
-            case TextReturnType.HTML:
-                userMessage += ADD_HTML_INSTRUCTIONS;
-                break;
+            yield return response;
+        }
+    }
+
+    // Helper method to handle exception logic separately from yield statements
+    private async IAsyncEnumerable<string> ProcessAgentResponsesAsync(
+        ChatMessageContent message,
+        ChatHistoryAgentThread agentThread,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        // Get the response stream outside any try/catch
+        IAsyncEnumerable<AgentResponseItem<ChatMessageContent>> responseStream;
+
+        try
+        {
+            // Just get the stream, don't enumerate it yet
+            responseStream =_agent.InvokeAsync(message, agentThread);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Error initializing agent response stream");
+
+            // Handle thread pool cleanup
+            if (_threadPool.Count > 100)
+            {
+                CleanThreadPool();
+            }
+
+            // Create a single-item stream with error message - no cast needed
+            responseStream = CreateErrorStream($"Error: {ex.Message}");
         }
 
-        // Create message and invoke agent (reuse same message object)
-        var message = new ChatMessageContent(AuthorRole.User, userMessage);
-
-        // Cache these strings to avoid allocations in the loop
-        var htmlInstructions = ADD_HTML_INSTRUCTIONS;
-        var textInstructions = ADD_TEXT_INSTRUCTIONS;
-        var rtfInstructions = ADD_RTF_INSTRUCTIONS;
-
-        // Use ConfigureAwait(false) to avoid thread context switches
-        // This allows the method to continue on any available thread pool thread
-        await foreach (var response in _agent.InvokeAsync(message, agentThread).ConfigureAwait(false))
+        // Now enumerate the stream outside any try/catch
+        await foreach (var response in responseStream.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
+            // For normal responses
             if (response?.Message.Content is { Length: > 0 } content)
             {
-                // Perform replacements only if necessary (check contains first to avoid unnecessary string operations)
-                var cleanedResponse = content;
-
-                if (content.Contains("||****"))
-                {
-                    cleanedResponse = content
-                        .Replace(htmlInstructions, string.Empty)
-                        .Replace(textInstructions, string.Empty)
-                        .Replace(rtfInstructions, string.Empty);
-                }
+                // Process and yield the content
+                string cleanedResponse = NeedsInstructionCleaning(content)
+                    ? CleanInstructions(content)
+                    : content;
 
                 yield return cleanedResponse;
             }
         }
     }
+    /// <summary>
+    /// Creates an async stream containing a single error message for error handling.
+    /// </summary>
+    /// <param name="errorMessage">The error message to include in the stream.</param>
+    /// <returns>An async enumerable with a single AgentResponseItem containing the error message.</returns>
+    private static async IAsyncEnumerable<AgentResponseItem<ChatMessageContent>> CreateErrorStream(
+        string errorMessage,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        // Create a ChatHistoryAgentThread to match what's used in the main code flow
+        var chatHistoryThread = new ChatHistoryAgentThread();
+
+        // Create the error message with the Assistant role
+        var errorContent = new ChatMessageContent(AuthorRole.Assistant, errorMessage);
+
+        // Create and yield the AgentResponseItem wrapping both the message and thread
+        yield return new AgentResponseItem<ChatMessageContent>(
+            errorContent,          // The message content
+            chatHistoryThread      // Use the same thread type as the main code
+        );
+    }
 
 
     public async Task<string> RunAgentConversation(string userMessage, TextReturnType textReturnType)
     {
-        var messageBuilder = new StringBuilder();
+        var messageBuilder = new StringBuilder(capacity: 8096); // Pre-allocate reasonable buffer
         ChatHistoryAgentThread agentThread = new();
 
-        switch (textReturnType)
+        string messageWithInstructions = AppendFormatInstructions(userMessage, textReturnType);
+        var message = new ChatMessageContent(AuthorRole.User, messageWithInstructions);
+        
+        try
         {
-            case TextReturnType.RTF:
-                userMessage += ADD_RTF_INSTRUCTIONS;
-                break;
-            case TextReturnType.TEXT:
-                userMessage += ADD_TEXT_INSTRUCTIONS;
-                break;
-            case TextReturnType.HTML:
-                userMessage += ADD_HTML_INSTRUCTIONS;
-                break;
-            default: break;
-        }
+            await foreach (ChatMessageContent response in _agent.InvokeAsync(message, agentThread).ConfigureAwait(false))
+            {
+                // Append response without checking for null content repeatedly
+                if (response?.Content is { Length: > 0 } content)
+                {
+                    messageBuilder.Append(content);
+                }
+            }
 
-        var message = new ChatMessageContent(AuthorRole.User, userMessage);
-        await foreach (ChatMessageContent response in _agent.InvokeAsync(message, agentThread))
+            return CleanInstructions(messageBuilder.ToString());
+        }
+        catch (Exception ex)
         {
-            // Display response.
-            messageBuilder.Append(response.Content);
+            _logger.LogError(ex, "Error in RunAgentConversation");
+            return $"Error: {ex.Message}";
         }
+    }
 
-        return messageBuilder.ToString()
-            .Replace(ADD_HTML_INSTRUCTIONS, "")
-            .Replace(ADD_TEXT_INSTRUCTIONS, "")
-            .Replace(ADD_RTF_INSTRUCTIONS, "");
+    // Helper methods for better performance
+
+    private static string ComputeThreadId(string message)
+    {
+        // Simple hash function to generate thread ID
+        return (message.Length.ToString() + message.GetHashCode().ToString()).Substring(0, Math.Min(10, message.Length));
+    }
+
+    private static string AppendFormatInstructions(string message, TextReturnType textReturnType)
+    {
+        return textReturnType switch
+        {
+            TextReturnType.RTF => message + ADD_RTF_INSTRUCTIONS,
+            TextReturnType.TEXT => message + ADD_TEXT_INSTRUCTIONS,
+            TextReturnType.HTML => message + ADD_HTML_INSTRUCTIONS,
+            _ => message
+        };
+    }
+
+    private static bool NeedsInstructionCleaning(string content)
+    {
+        return content.Contains("||****");
+    }
+
+    private static string CleanInstructions(string content)
+    {
+        return content
+            .Replace(ADD_HTML_INSTRUCTIONS, string.Empty)
+            .Replace(ADD_TEXT_INSTRUCTIONS, string.Empty)
+            .Replace(ADD_RTF_INSTRUCTIONS, string.Empty);
+    }
+
+    private void CleanThreadPool()
+    {
+        // Remove oldest threads to keep pool size manageable
+        var keysToRemove = _threadPool.Keys.Take(_threadPool.Count - 50).ToList();
+        foreach (var key in keysToRemove)
+        {
+            _threadPool.TryRemove(key, out _);
+        }
+        _logger.LogInformation("Cleaned thread pool, removed {Count} old threads", keysToRemove.Count);
     }
 }

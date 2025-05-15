@@ -9,12 +9,12 @@ namespace TsaStyleGuide.EntryPoints.Controllers
     [Route("api/agent/aif")]
     public class TsaStyleGuideController : ControllerBase
     {
-
         private readonly ILogger<TsaStyleGuideController> _logger;
         private readonly TsaAgentService _agentService;
       
-        public TsaStyleGuideController(ILogger<TsaStyleGuideController> logger, 
-            TsaAgentService agentService, TsaAgentServiceSemanticKernel agentServiceSK)
+        public TsaStyleGuideController(
+            ILogger<TsaStyleGuideController> logger, 
+            TsaAgentService agentService)
         {
             _logger = logger;
             _agentService = agentService;
@@ -25,57 +25,65 @@ namespace TsaStyleGuide.EntryPoints.Controllers
         [RequestSizeLimit(100 * 1024 * 1024)] // 100MB limit
         [RequestFormLimits(MultipartBodyLengthLimit = 100 * 1024 * 1024)]
         [RequestTimeout(60 * 3)] // 3 minutes in seconds
-        public async Task<IActionResult> Post()
+        public async Task<IActionResult> Post(CancellationToken cancellationToken)
         {
-            // Read the raw text from the request body
-            using var reader = new StreamReader(Request.Body);
-            string message = await reader.ReadToEndAsync();
+            // Read the request body efficiently
+            string message;
+            using (var reader = new StreamReader(Request.Body, leaveOpen: true))
+            {
+                message = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            }
 
             if (string.IsNullOrEmpty(message))
             {
                 return BadRequest("Message cannot be empty");
             }
 
-            // Retrieve the TextReturnType from the header
-            if (!Request.Headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader))
-            {
-                return BadRequest("TextReturnType header is missing");
-            }
+            // Get return type from header with helper method
+            TextReturnType textReturnType = GetTextReturnTypeFromHeaders(Request.Headers);
 
-            // Parse the TextReturnType from the header
-            if (!Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
-            {
-                return BadRequest("Invalid Text-Return-Type value in the header");
-            }
-
-            _logger.LogInformation("Processing agent conversation with message: {MessagePreview}",
-                message.Length > 20 ? message.Substring(0, 20) + "..." : message);
-
+            _logger.LogInformation("Processing agent conversation with message length: {MessageLength} characters",
+                message.Length);
 
             try
             {
-                string response = await _agentService.RunAgentConversation(message, textReturnType);
-                // Set appropriate content type based on the requested return type
-                switch (textReturnType)
+                // Use Task.Run to offload this potentially long-running operation
+                // which allows the ASP.NET thread to be released back to the pool
+                string response = await Task.Run(() => 
+                    _agentService.RunAgentConversation(message, textReturnType), 
+                    cancellationToken).ConfigureAwait(false);
+                
+                // Set response content type based on return type
+                string contentType = textReturnType switch
                 {
-                    case TextReturnType.RTF:
-                        // For RTF responses
-                        return Content(response, "application/rtf");
-
-                    case TextReturnType.HTML:
-                        // For HTML responses
-                        return Content(response, "text/html");
-
-                    case TextReturnType.TEXT:
-                    default:
-                        return Content(response, "text/plain");
-                }
+                    TextReturnType.RTF => "application/rtf",
+                    TextReturnType.HTML => "text/html",
+                    _ => "text/plain"
+                };
+                
+                return Content(response, contentType);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Request was cancelled by client");
+                return StatusCode(499, "Client closed request"); // Non-standard code for client closed request
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error running agent conversation");
                 return StatusCode(500, "An error occurred while processing the request");
             }
+        }
+        
+        private static TextReturnType GetTextReturnTypeFromHeaders(IHeaderDictionary headers)
+        {
+            if (!headers.TryGetValue("Text-Return-Type", out var textReturnTypeHeader) ||
+                !Enum.TryParse<TextReturnType>(textReturnTypeHeader, true, out var textReturnType))
+            {
+                textReturnType = TextReturnType.TEXT;
+            }
+            
+            return textReturnType;
         }
     }
 }

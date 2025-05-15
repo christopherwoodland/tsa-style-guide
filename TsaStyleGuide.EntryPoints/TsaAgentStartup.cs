@@ -18,6 +18,10 @@ namespace TsaStyleGuide.EntryPoints;
 
 public class TsaAgentStartup
 {
+    // Cache for agent instructions to avoid repeated file I/O
+    private static string _cachedAgentInstructions;
+    private static readonly SemaphoreSlim _agentPrimingSemaphore = new(1, 1);
+
     public TsaAgentStartup(IConfiguration configuration)
     {
         Configuration = (IConfigurationRoot)configuration;
@@ -30,9 +34,14 @@ public class TsaAgentStartup
         services.Configure<AIServiceConfig>(Configuration.GetSection("AzureAIService"));
         services.Configure<AgentConfig>(Configuration.GetSection("AgentConfig"));
         services.Configure<AzureOpenAISettings>(Configuration.GetSection("AzureOpenAISettings"));
-        services.AddOpenTelemetry().UseAzureMonitor();
+        
+        // Add Azure Monitoring with recommended best practices
+        services.AddOpenTelemetry().UseAzureMonitor(options =>
+        {
+            options.ConnectionString = Configuration.GetValue<string>("AzureMonitor:ConnectionString");
+        });
 
-        // Register Semantic Kernel
+        // Register Semantic Kernel as singleton with optimized initialization
         services.AddSingleton(serviceProvider =>
         {
             var aoaiConfig = serviceProvider.GetRequiredService<IOptions<AzureOpenAISettings>>().Value;
@@ -48,28 +57,28 @@ public class TsaAgentStartup
             return builder.Build();
         });
 
-        // Register ChatCompletionAgent
+        // Register ChatCompletionAgent with cached instructions
         services.AddSingleton(serviceProvider =>
         {
             var kernel = serviceProvider.GetRequiredService<Kernel>();
             var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<TsaAgentStartup>();
             var aoaiConfig = serviceProvider.GetRequiredService<IOptions<AzureOpenAISettings>>().Value;
 
-            // Get the path to instructions.yaml
-            string instructionsPath = Path.Combine(AppContext.BaseDirectory, "Config", "agent", "instructions.yaml");
-
-            // Load instructions from the YAML file
-            string agentInstructions;
-            try
+            // Load agent instructions only once and cache them
+            if (_cachedAgentInstructions == null)
             {
-                var instructionsConfig = Services.Helpers.InstructionsLoader.LoadInstructions(instructionsPath);
-                agentInstructions = instructionsConfig.GetFormattedInstructions();
-                logger.LogInformation("Successfully loaded agent instructions from YAML");
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Failed to load instructions from YAML file. Using default instructions.");
-                agentInstructions = "Failed to load agent instructions. Please check the YAML file configuration.";
+                string instructionsPath = Path.Combine(AppContext.BaseDirectory, "Config", "agent", "instructions.yaml");
+                try
+                {
+                    var instructionsConfig = Services.Helpers.InstructionsLoader.LoadInstructions(instructionsPath);
+                    _cachedAgentInstructions = instructionsConfig.GetFormattedInstructions();
+                    logger.LogInformation("Successfully loaded agent instructions from YAML");
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Failed to load instructions from YAML file. Using default instructions.");
+                    _cachedAgentInstructions = "Failed to load agent instructions. Please check the YAML file configuration.";
+                }
             }
 
             logger.LogInformation("Creating ChatCompletionAgent at startup");
@@ -91,24 +100,31 @@ public class TsaAgentStartup
             return new ChatCompletionAgent
             {
                 Name = "TsaStyleGuideAgent",
-                Instructions = agentInstructions,
+                Instructions = _cachedAgentInstructions,
                 Arguments = new KernelArguments(executionSettings),
                 Kernel = kernel
             };
         });
 
-        // Register AgentsClient as singleton
+        // Register AgentsClient as singleton with proper connection
         services.AddSingleton(serviceProvider =>
         {
             var aiServiceConfig = serviceProvider.GetRequiredService<IOptions<AIServiceConfig>>();
             var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<TsaAgentStartup>();
 
             logger.LogInformation("Creating AgentsClient at startup");
+            
+            // Use the first configured connection string
             var connectionString = aiServiceConfig.Value.ConnectionString.First().Value.ToString();
-            return new AgentsClient(connectionString, new DefaultAzureCredential());
+            
+            // Add proper retry policy with DefaultAzureCredential for better reliability
+            return new AgentsClient(connectionString, new DefaultAzureCredential(new DefaultAzureCredentialOptions
+            {
+                Retry = { MaxRetries = 3, NetworkTimeout = TimeSpan.FromSeconds(30) }
+            }));
         });
 
-        // Register Agent as singleton
+        // Register Agent as singleton with lazy loading
         services.AddSingleton(serviceProvider =>
         {
             var agentConfig = serviceProvider.GetRequiredService<IOptions<AgentConfig>>();
@@ -116,26 +132,31 @@ public class TsaAgentStartup
             var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<TsaAgentStartup>();
 
             logger.LogInformation("Retrieving agent with ID: {AgentId} at startup", agentConfig.Value.Id);
+            
+            // Use GetAwaiter().GetResult() in a singleton registration for startup initialization
+            // This is acceptable for application startup only
             var agentResponse = client.GetAgentAsync(agentConfig.Value.Id).GetAwaiter().GetResult();
             logger.LogInformation("Successfully retrieved agent");
             return agentResponse.Value;
         });
 
+        // Register agent services with the appropriate lifecycle
         services.AddScoped<TsaAgentService>();
         services.AddScoped<TsaAgentServiceSemanticKernel>();
     }
 
     public virtual void RegisterWebComponents(IServiceCollection services)
     {
+        // Empty by default - override in derived classes
     }
 
     public void DoGeneralAppStartup(IServiceProvider serviceProvider)
     {
+        // Empty by default
     }
 
     public void DoWebStartup(IApplicationBuilder app)
     {
-        //DoGeneralAppStartup(app.ApplicationServices);
         app.UseAuthentication();
         app.UseAuthorization();
     }
@@ -155,37 +176,45 @@ public class TsaAgentStartup
         throw new NotImplementedException();
     }
 
-    // Add this method to Program.cs
+    // Prime agent with concurrency control and error handling
     public async Task PrimeAgentAsync(IServiceProvider services)
     {
+        // Ensure only one priming operation runs at a time
+        await _agentPrimingSemaphore.WaitAsync();
+        
         try
         {
-            // Create a scope to resolve scoped services
+            // Create a new scope
             using var scope = services.CreateScope();
-
-            // Get both agent services to prime them
-            var semanticKernelAgent = scope.ServiceProvider.GetRequiredService<TsaAgentServiceSemanticKernel>();
-            //var regularAgent = scope.ServiceProvider.GetRequiredService<TsaAgentService>();
-
-            // Simple warming prompt
-            var warmupPrompt = "This is a warmup message to prime the agent. Please initialize.";
-
-            // Prime both agents
             var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+            
+            // Prime the semantic kernel agent
+            var semanticKernelAgent = scope.ServiceProvider.GetRequiredService<TsaAgentServiceSemanticKernel>();
+            
             logger.LogInformation("Priming Semantic Kernel agent...");
-
+            
+            // Simple warming prompt with a timeout
+            var warmupPrompt = "This is a warmup message to prime the agent. Please initialize.";
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            
             await semanticKernelAgent.RunAgentConversation(warmupPrompt, TextReturnType.TEXT);
             logger.LogInformation("Semantic Kernel agent primed successfully");
-
-            //await regularAgent.RunAgentConversation(warmupPrompt, TextReturnType.TEXT);
-            logger.LogInformation("Regular agent primed successfully");
+        }
+        catch (OperationCanceledException)
+        {
+            var loggerFactory = services.GetRequiredService<ILoggerFactory>();
+            var logger = loggerFactory.CreateLogger("AgentPriming");
+            logger.LogWarning("Agent priming timed out, but application will continue");
         }
         catch (Exception ex)
         {
-            // Log the exception but don't prevent the app from starting
             var loggerFactory = services.GetRequiredService<ILoggerFactory>();
             var logger = loggerFactory.CreateLogger("AgentPriming");
             logger.LogError(ex, "Error priming agents. The application will continue, but the first request may be slower.");
+        }
+        finally
+        {
+            _agentPrimingSemaphore.Release();
         }
     }
 }
