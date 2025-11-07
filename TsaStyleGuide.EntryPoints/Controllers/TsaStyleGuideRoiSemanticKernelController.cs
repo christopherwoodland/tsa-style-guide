@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Mvc;
 using static TsaStyleGuide.Models.TypesAndConstants;
@@ -6,6 +7,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
 {
     [ApiController]
     [Route("api/agent/sk/roi")]
+    [AllowAnonymous]  // Explicitly allow anonymous access to all endpoints in this controller
     public class TsaStyleGuideRoiSemanticKernelController : ControllerBase
     {
         private readonly ILogger<TsaStyleGuideController> _logger;
@@ -18,6 +20,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
         }
 
         [HttpPost("stream", Name = "StreamAgentConversationRoi")]
+        [AllowAnonymous]
         public async Task StreamResponse(CancellationToken cancellationToken)
         {
             // Read the request efficiently with minimal allocations

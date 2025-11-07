@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.AspNetCore.Mvc;
 using static TsaStyleGuide.Models.TypesAndConstants;
@@ -6,6 +7,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
 {
     [ApiController]
     [Route("api/agent/sk/moa")]
+    [AllowAnonymous]  // Explicitly allow anonymous access to all endpoints in this controller
     public class TsaStyleGuideSemanticKernelController : ControllerBase
     {
         private readonly ILogger<TsaStyleGuideController> _logger;
@@ -18,6 +20,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
         }
 
         [HttpPost("stream", Name = "StreamAgentConversation")]
+        [AllowAnonymous]
         public async Task StreamResponse(CancellationToken cancellationToken)
         {
             // Read the request efficiently with minimal allocations
@@ -74,6 +77,7 @@ namespace TsaStyleGuide.EntryPoints.Controllers
         }
 
         [HttpPost(Name = "RunAgentConversationSK")]
+        [AllowAnonymous]
         [Consumes("text/plain")]
         [RequestSizeLimit(100 * 1024 * 1024)] // 100MB limit
         [RequestFormLimits(MultipartBodyLengthLimit = 100 * 1024 * 1024)]
