@@ -22,6 +22,7 @@ public class TsaAgentStartup
     // Cache for agent instructions to avoid repeated file I/O
     private static string? _cachedAgentInstructions;
     private static string? _cachedAgentInstructionsRoi;
+    private static string? _cachedAgentInstructionsRoi2;
     private static readonly SemaphoreSlim _agentPrimingSemaphore = new(1, 1);
 
     public TsaAgentStartup(IConfiguration configuration)
@@ -157,6 +158,55 @@ public class TsaAgentStartup
             };
         });
 
+        // Register ChatCompletionAgent for ROI2 with cached instructions
+        services.AddKeyedSingleton<ChatCompletionAgent>("ROI2", (serviceProvider, serviceKey) =>
+        {
+            var kernel = serviceProvider.GetRequiredService<Kernel>();
+            var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<TsaAgentStartup>();
+            var aoaiConfig = serviceProvider.GetRequiredService<IOptions<AzureOpenAISettings>>().Value;
+
+            // Load agent instructions only once and cache them
+            if (_cachedAgentInstructionsRoi2 == null)
+            {
+                string instructionsPath = Path.Combine(AppContext.BaseDirectory, "Config", "agents", "roi2.yaml");
+                try
+                {
+                    var instructionsConfig = Services.Helpers.InstructionsLoader.LoadInstructions(instructionsPath);
+                    _cachedAgentInstructionsRoi2 = instructionsConfig.GetFormattedInstructions();
+                    logger.LogInformation("Successfully loaded ROI2 agent instructions from YAML");
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Failed to load ROI2 instructions from YAML file. Using default instructions.");
+                    _cachedAgentInstructionsRoi2 = "Failed to load agent instructions. Please check the YAML file configuration.";
+                }
+            }
+
+            logger.LogInformation("Creating ChatCompletionAgent for ROI2 at startup");
+            var executionSettings = new PromptExecutionSettings
+            {
+                ExtensionData = new Dictionary<string, object>
+                {
+                    ["Temperature"] = aoaiConfig.Temperature,
+                    ["TopP"] = aoaiConfig.TopP
+                }
+            };
+
+            // Add max tokens if specified
+            if (aoaiConfig.MaxTokens.HasValue)
+            {
+                executionSettings.ExtensionData["MaxTokens"] = aoaiConfig.MaxTokens.Value;
+            }
+           
+            return new ChatCompletionAgent
+            {
+                Name = "TsaStyleGuideRoi2Agent",
+                Instructions = _cachedAgentInstructionsRoi2,
+                Arguments = new KernelArguments(executionSettings),
+                Kernel = kernel
+            };
+        });
+
         // Register AgentsClient as singleton with proper connection
         services.AddSingleton(serviceProvider =>
         {
@@ -205,6 +255,13 @@ public class TsaAgentStartup
             var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
             var agent = serviceProvider.GetRequiredKeyedService<ChatCompletionAgent>("ROI");
             return new TsaAgentServiceRoiSemanticKernel(loggerFactory, agent);
+        });
+
+        services.AddScoped<TsaAgentServiceRoi2SemanticKernel>(serviceProvider =>
+        {
+            var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
+            var agent = serviceProvider.GetRequiredKeyedService<ChatCompletionAgent>("ROI2");
+            return new TsaAgentServiceRoi2SemanticKernel(loggerFactory, agent);
         });
     }
 
