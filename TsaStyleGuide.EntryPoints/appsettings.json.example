@@ -1,0 +1,30 @@
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Debug",
+      "Orleans": "Information",
+      "Runtime": "Information",
+      "Common.Logging": "Error"
+    }
+  },
+  "AgentConfig": {
+    "Id": "YOUR_AGENT_ID_HERE"
+  },
+  "AzureAIService": {
+    "ConnectionString": {
+      "local-": "YOUR_AZURE_ML_CONNECTION_STRING_HERE"
+    }
+  },
+  "AzureMonitor": {
+    "ConnectionString": "YOUR_APPLICATION_INSIGHTS_CONNECTION_STRING_HERE"
+  },
+  "AzureOpenAISettings": {
+    "Endpoint": "https://YOUR-OPENAI-ENDPOINT.openai.azure.com/",
+    "ApiKey": "YOUR_AZURE_OPENAI_API_KEY_HERE",
+    "DeploymentName": "gpt-4.1",
+    "Model": "gpt-4.1",
+    "Temperature": 0.1,
+    "TopP": 1.0,
+    "MaxTokens": 3000
+  }
+}

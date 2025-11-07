@@ -364,3 +364,16 @@ FodyWeavers.xsd
 
 # Examples folder containing sample documents
 **/Config/examples/
+
+# SECURITY: Exclude configuration files with secrets
+**/appsettings.json
+**/appsettings.*.json
+!**/appsettings.Development.json.example
+!**/appsettings.json.example
+
+# Azure ARM templates with potential secrets
+**/profile.arm.json
+
+# Local user secrets
+secrets.json
+*.secret.json
