@@ -2,7 +2,6 @@
 // Copyright (c) Microsoft. All rights reserved.
 // </copyright>
 
-using System.Runtime.CompilerServices;
 using System.Threading.RateLimiting;
 using TsaStyleGuide.EntryPoints;
 

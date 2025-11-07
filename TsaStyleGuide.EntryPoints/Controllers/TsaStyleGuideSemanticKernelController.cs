@@ -5,7 +5,7 @@ using static TsaStyleGuide.Models.TypesAndConstants;
 namespace TsaStyleGuide.EntryPoints.Controllers
 {
     [ApiController]
-    [Route("api/agent/sk")]
+    [Route("api/agent/sk/moa")]
     public class TsaStyleGuideSemanticKernelController : ControllerBase
     {
         private readonly ILogger<TsaStyleGuideController> _logger;

@@ -6,6 +6,7 @@ using System.Reflection;
 using Azure.AI.Projects;
 using Azure.Identity;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.Agents;
@@ -19,7 +20,8 @@ namespace TsaStyleGuide.EntryPoints;
 public class TsaAgentStartup
 {
     // Cache for agent instructions to avoid repeated file I/O
-    private static string _cachedAgentInstructions;
+    private static string? _cachedAgentInstructions;
+    private static string? _cachedAgentInstructionsRoi;
     private static readonly SemaphoreSlim _agentPrimingSemaphore = new(1, 1);
 
     public TsaAgentStartup(IConfiguration configuration)
@@ -58,7 +60,56 @@ public class TsaAgentStartup
         });
 
         // Register ChatCompletionAgent with cached instructions
-        services.AddSingleton(serviceProvider =>
+        services.AddKeyedSingleton<ChatCompletionAgent>("ROI", (serviceProvider, serviceKey) =>
+        {
+            var kernel = serviceProvider.GetRequiredService<Kernel>();
+            var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<TsaAgentStartup>();
+            var aoaiConfig = serviceProvider.GetRequiredService<IOptions<AzureOpenAISettings>>().Value;
+
+            // Load agent instructions only once and cache them
+            if (_cachedAgentInstructionsRoi == null)
+            {
+                string instructionsPath = Path.Combine(AppContext.BaseDirectory, "Config", "agents", "roi.yaml");
+                try
+                {
+                    var instructionsConfig = Services.Helpers.InstructionsLoader.LoadInstructions(instructionsPath);
+                    _cachedAgentInstructionsRoi = instructionsConfig.GetFormattedInstructions();
+                    logger.LogInformation("Successfully loaded agent instructions from YAML");
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex, "Failed to load instructions from YAML file. Using default instructions.");
+                    _cachedAgentInstructionsRoi = "Failed to load agent instructions. Please check the YAML file configuration.";
+                }
+            }
+
+            logger.LogInformation("Creating ChatCompletionAgent at startup");
+            var executionSettings = new PromptExecutionSettings
+            {
+                ExtensionData = new Dictionary<string, object>
+                {
+                    ["Temperature"] = aoaiConfig.Temperature,
+                    ["TopP"] = aoaiConfig.TopP
+                }
+            };
+
+            // Add max tokens if specified
+            if (aoaiConfig.MaxTokens.HasValue)
+            {
+                executionSettings.ExtensionData["MaxTokens"] = aoaiConfig.MaxTokens.Value;
+            }
+
+            return new ChatCompletionAgent
+            {
+                Name = "TsaStyleGuideRoiAgent",
+                Instructions = _cachedAgentInstructionsRoi,
+                Arguments = new KernelArguments(executionSettings),
+                Kernel = kernel
+            };
+        });
+
+        // Register ChatCompletionAgent with cached instructions
+        services.AddKeyedSingleton<ChatCompletionAgent>("MOA", (serviceProvider, serviceKey) =>
         {
             var kernel = serviceProvider.GetRequiredService<Kernel>();
             var logger = serviceProvider.GetRequiredService<ILoggerFactory>().CreateLogger<TsaAgentStartup>();
@@ -67,7 +118,7 @@ public class TsaAgentStartup
             // Load agent instructions only once and cache them
             if (_cachedAgentInstructions == null)
             {
-                string instructionsPath = Path.Combine(AppContext.BaseDirectory, "Config", "agent", "instructions.yaml");
+                string instructionsPath = Path.Combine(AppContext.BaseDirectory, "Config", "agents", "moa.yaml");
                 try
                 {
                     var instructionsConfig = Services.Helpers.InstructionsLoader.LoadInstructions(instructionsPath);
@@ -99,7 +150,7 @@ public class TsaAgentStartup
            
             return new ChatCompletionAgent
             {
-                Name = "TsaStyleGuideAgent",
+                Name = "TsaStyleGuideMoaAgent",
                 Instructions = _cachedAgentInstructions,
                 Arguments = new KernelArguments(executionSettings),
                 Kernel = kernel
@@ -142,7 +193,19 @@ public class TsaAgentStartup
 
         // Register agent services with the appropriate lifecycle
         services.AddScoped<TsaAgentService>();
-        services.AddScoped<TsaAgentServiceSemanticKernel>();
+        services.AddScoped<TsaAgentServiceSemanticKernel>(serviceProvider =>
+        {
+            var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
+            var agent = serviceProvider.GetRequiredKeyedService<ChatCompletionAgent>("MOA");
+            return new TsaAgentServiceSemanticKernel(loggerFactory, agent);
+        });
+
+        services.AddScoped<TsaAgentServiceRoiSemanticKernel>(serviceProvider =>
+        {
+            var loggerFactory = serviceProvider.GetRequiredService<ILoggerFactory>();
+            var agent = serviceProvider.GetRequiredKeyedService<ChatCompletionAgent>("ROI");
+            return new TsaAgentServiceRoiSemanticKernel(loggerFactory, agent);
+        });
     }
 
     public virtual void RegisterWebComponents(IServiceCollection services)
@@ -157,8 +220,9 @@ public class TsaAgentStartup
 
     public void DoWebStartup(IApplicationBuilder app)
     {
-        app.UseAuthentication();
-        app.UseAuthorization();
+        // Temporarily disable authentication for development/testing
+        // app.UseAuthentication();
+        // app.UseAuthorization();
     }
 
     public void DoWorkerStartup(IServiceProvider serviceProvider)

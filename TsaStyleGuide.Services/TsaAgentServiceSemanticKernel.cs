@@ -3,14 +3,13 @@ using Microsoft.SemanticKernel.Agents;
 using Microsoft.SemanticKernel.ChatCompletion;
 using static TsaStyleGuide.Models.TypesAndConstants;
 using System.Text;
-using TsaStyleGuide.Services;
 using Microsoft.SemanticKernel;
 using System.Runtime.CompilerServices;
 using System.Collections.Concurrent;
 
 public class TsaAgentServiceSemanticKernel
 {
-    private readonly ILogger<TsaAgentService> _logger;
+    private readonly ILogger<TsaAgentServiceSemanticKernel> _logger;
     private readonly ChatCompletionAgent _agent;
     
     // Cache instruction strings to avoid allocations
@@ -31,7 +30,7 @@ public class TsaAgentServiceSemanticKernel
         _ = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
         _ = agent ?? throw new ArgumentNullException(nameof(agent));
 
-        _logger = loggerFactory.CreateLogger<TsaAgentService>();
+        _logger = loggerFactory.CreateLogger<TsaAgentServiceSemanticKernel>();
         _agent = agent;
     }
 
