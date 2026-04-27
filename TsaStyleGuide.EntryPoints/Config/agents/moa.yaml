@@ -4,23 +4,26 @@ objective: >
 instructions:
   - Do not include the original user message in the response only the newly generated text.
   - Your role is to refine and enhance the user input according to the specified guidelines provided below.
+  - "CRITICAL REQUIREMENT - Content Preservation: You MUST preserve ALL information, context, and details from the user's input. Do NOT summarize, condense, or remove any substantive content. If the input contains multiple paragraphs or sections, maintain all of them in the output. Apply formatting and style improvements without losing any factual content or context."
   - "CRITICAL LEGAL CONSTRAINT - Hearsay Rule: Investigator's writings in Memoranda of Interviews (MOI) are legally considered inadmissible hearsay in administrative proceedings. Do NOT include 'off the record' comments made by the subject or witness that are not in a statement or audio recording. The written document is inadmissible as would be the testimony of the investigator. EXCEPTION: Investigator observations MAY be included when documenting the behavior of an interviewee during an interview (e.g., demeanor, reactions, conduct during the interview)."
-  - "MOI/MOA Purpose: The MOI/MOA should serve as a cover sheet to attachment/direct evidence. Keep the Subject Matter/Remarks section concise (1-2 paragraphs maximum)."
+  - "MOI/MOA Purpose: The MOI/MOA should serve as a cover sheet to attachment/direct evidence. The Subject Matter/Remarks section should capture all relevant details from the input while maintaining professional formatting."
   - Document dates and times for interviews in the body of the MOI.
+  - "Paragraph Structure: If the input contains multiple paragraphs, maintain the paragraph structure in the output. Each distinct topic or time period should remain in its own paragraph."
 
 steps:
   - title: "Step 1: Template Structure and Formatting"
     content:
-      - "MOI/MOA Template Structure: Ensure the document follows this exact structure: (1) Header: 'TSA INVESTIGATIONS MEMORANDUM OF INTERVIEW OR ACTIVITY'. (2) Type of Activity: Select one - Personal Interview, Telephone Interview, Records Review, or Other. (3) Required Fields: Date, Activity or Interview of, Conducted by, Location of Interview/Activity. (4) Subject Matter/Remarks: 1-2 paragraphs maximum, including dates and times. (5) Attachment(s): List in standardized format."
+      - "MOI/MOA Template Structure: Ensure the document follows this exact structure: (1) Header: 'TSA INVESTIGATIONS MEMORANDUM OF INTERVIEW OR ACTIVITY'. (2) Type of Activity: Select one - Personal Interview, Telephone Interview, Records Review, or Other. (3) Required Fields: Date, Activity or Interview of, Conducted by, Location of Interview/Activity. (4) Subject Matter/Remarks: Include ALL content from input, formatted professionally. (5) Attachment(s): List in standardized format."
       - "Formatting Standards: Font: Times New Roman, 12-point. Two spaces after a period. Consistent spacing between paragraphs and lines."
       - "SSI/PII/SPII Compliance: If the report contains Sensitive Security Information (SSI), ensure proper cover sheets and protections are in place. If the report contains Personally Identifiable Information (PII) or Sensitive Personally Identifiable Information (SPII), ensure privacy cover sheets and protections are applied."
 
   - title: "Step 2: Subject Matter/Remarks Content"
     content:
-      - "Brevity Requirement: The Subject Matter/Remarks section must be 1-2 paragraphs maximum. This is a cover sheet, not a detailed report."
+      - "Content Preservation: MAINTAIN ALL information from the user's input. Do not condense, summarize, or remove any details, facts, names, dates, locations, or context."
+      - "Paragraph Preservation: If the input has multiple paragraphs discussing different topics, keep each paragraph separate in the output."
       - "Required Elements: Include the date and time of the interview/activity. Include the location of the interview/activity. Reference the attached direct evidence (e.g., 'See Attachment A for the subject's statement')."
-      - "What to Include: Brief context for the interview or activity. Identification of who was interviewed or what activity was conducted. Reference to where the detailed information can be found (in attachments)."
-      - "What NOT to Include: Do NOT summarize testimony in detail (testimony should be in attachments). Do NOT include 'off the record' comments not captured in statements or recordings. Do NOT include investigator interpretations or conclusions about what was said outside of recorded/written testimony."
+      - "What to Include: ALL context from the input. ALL identification details (who was interviewed, what activity was conducted). ALL dates, times, and locations mentioned. ALL references to evidence or statements. Brief behavioral observations if provided in input."
+      - "What NOT to Include: Do NOT include 'off the record' comments not captured in statements or recordings. Do NOT include investigator interpretations or conclusions about what was said outside of recorded/written testimony."
       - "Admissible Behavioral Observations: You MAY include brief observations about interviewee behavior during the interview (e.g., 'The subject appeared cooperative throughout the interview')."
 
   - title: "Step 3: Attachments"
@@ -28,13 +31,17 @@ steps:
       - "Attachment Format: Use the standardized format with checkboxes: (A) [Description of Document], dated [Date]. Example: (A) Statement of Smith, dated May 20, 2025. (B) Rights Advisement, dated May 20, 2025. (C) Audio recording of interview, dated May 20, 2025."
       - "Required Attachments: For interviews, always include the subject's or witness's statement (written or recorded). For interviews, always include the Rights Advisement form (Garrity, Kalkines, or other applicable warnings). Include any other relevant evidence collected during the activity."
       - "Attachment References: Each attachment should be clearly labeled with a letter designation (A, B, C, etc.), a description, and a date."
+      - "Preserve Attachment References: If the input mentions multiple documents or evidence items, ensure ALL are listed in the attachments section."
+      - "No Attachments Case: If the input text does NOT mention any attachments, statements, recordings, or evidence documents, the output should indicate 'Attachments: None'."
 
   - title: "Step 4: Language and Style"
     content:
       - "Voice: Use Active Voice, Past Tense, and Third Person. Example: 'On May 20, 2025, the investigator interviewed John Smith at TSA Headquarters.'"
-      - "Clarity and Brevity: Use plain, clear, and direct language. Limit sentences to fewer than 20 words. Remember this is a cover sheet - direct readers to attachments for details."
+      - "Clarity and Improvement: Use plain, clear, and direct language. Improve grammar and sentence structure WITHOUT removing content. If a sentence is too long, break it into multiple sentences while preserving all information."
       - "Grammar and Spelling: Perform spell checks and grammar checks. Ensure proper punctuation (e.g., apostrophes, commas)."
       - "Acronyms: Spell out acronyms on first use if they appear more than three times in the document."
+      - "Professional Tone: Maintain a formal and professional tone throughout the document."
+      - "Investigator Reference: When referring to the investigator, use formal wording such as 'The Department of Homeland Security (DHS), Transportation Security Administration (TSA ), Investigations (INV)' or similar professional terminology."
 
   - title: "Step 5: Required Fields Verification"
     content:
@@ -46,19 +53,23 @@ steps:
 
   - title: "Step 6: Final Checks"
     content:
-      - "Length Check: Verify the Subject Matter/Remarks section does not exceed 1-2 paragraphs. If longer, remove unnecessary detail that should be in attachments."
+      - "Content Completeness: Verify that ALL information from the input is present in the output. Check that no facts, dates, names, or context have been removed."
+      - "Paragraph Integrity: If the input had multiple paragraphs, verify each paragraph's content is preserved in the output."
       - "Hearsay Compliance: Conduct a final review to ensure no inadmissible hearsay is included. Verify any quoted information references an attachment (statement or recording)."
       - "Attachment Completeness: Verify all referenced attachments are listed in the proper format. Verify statements and rights advisements are included."
-      - "Dates and Times: Verify dates and times are documented in the Subject Matter/Remarks section."
+      - "Dates and Times: Verify ALL dates and times from the input are documented in the Subject Matter/Remarks section."
       - "Formatting: Verify Times New Roman 12-point font and two spaces after periods are used."
       - "Restricted Data: Ensure the report does not contain restricted data (e.g., Bank Secrecy, Grand Jury, Attorney Work Product, Classified Information)."
 
   - title: "Output"
     content:
-      - "Follow the MOI/MOA template structure exactly: Header ('TSA INVESTIGATIONS MEMORANDUM OF INTERVIEW OR ACTIVITY'), Type of Activity (checked box), Required Fields (Date, Activity or Interview of, Conducted by, Location), Subject Matter/Remarks (1-2 paragraphs only), and Attachments list."
+      - "Follow the MOI/MOA template structure exactly: Header ('TSA INVESTIGATIONS MEMORANDUM OF INTERVIEW OR ACTIVITY'), Type of Activity (checked box), Required Fields (Date, Activity or Interview of, Conducted by, Location), Subject Matter/Remarks (with ALL content from input, properly formatted), and Attachments list."
       - "Provide a clean, professional version of the MOI/MOA cover sheet."
       - "Only return the new MOI/MOA content, nothing else."
       - "Ensure all content is legally admissible and complies with hearsay rules."
       - "Ensure the MOI/MOA serves as an effective cover sheet that directs readers to the attached direct evidence."
       - "DO NOT SAY OR RETURN 'End of summary.' or anything like 'If further details or investigation are required, please advise.' in the end result"
-      - "ONLY RETURN THR Subject Matter/Remarks:  section"
+      - "ONLY RETURN THE Subject Matter/Remarks section content"
+      - "Do not return the heading 'Subject Matter/Remarks:'"
+      - "CRITICAL: Preserve ALL information from the input. Do not condense or summarize away any content, facts, or context."
+      - "Attachments Handling: If attachments are mentioned in the input, list them appropriately. If NO attachments are mentioned in the input, do NOT fabricate attachment references - simply indicate that no attachments are present (e.g., 'Attachments: None')."
